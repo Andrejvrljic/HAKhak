@@ -1,0 +1,100 @@
+# Edge Studio – deine Cloudflare-Projekte im Browser
+
+Eine Weboberfläche, in der du deine **Cloudflare API-Tokens** eingibst, alle Projekte siehst und
+**Worker-Code live bearbeitest** – jede Änderung wird direkt deployt.
+
+## Was du damit machen kannst
+
+| Bereich | Funktionen |
+| --- | --- |
+| **Tokens** | Mehrere API-Tokens (oder Global API Key) speichern, benennen, prüfen, mit einem Klick wechseln. Mehrere Konten pro Token. |
+| **Workers** | Liste aller Worker, neuen Worker aus Vorlage erstellen. **Code-Editor (wie VS Code)** mit mehreren Dateien, `Strg+S` = sofort deployen, **Auto-Deploy** (Änderung geht nach kurzer Tipp-Pause automatisch live), **Live-Vorschau** daneben, Fehlermeldungen von Cloudflare direkt unter dem Editor (der alte Code bleibt dann live). |
+| | Umgebungsvariablen, Secrets, Bindungen (KV, D1, R2, Service, AI) hinzufügen, Kompatibilitätsdatum/-Flags, Logs an/aus. |
+| | workers.dev-URL an/aus, eigene Domains, Cron-Trigger. Versionen ansehen, alten Code anzeigen, **Rollback** mit einem Klick. **Live-Logs** (`console.log`, Anfragen, Fehler in Echtzeit). |
+| **D1-Datenbanken** | Tabellen durchsuchen, sortieren, filtern, **Zellen per Doppelklick bearbeiten**, Zeilen hinzufügen/löschen, **SQL-Konsole**, Struktur anzeigen, Datenbanken erstellen/löschen. |
+| **KV-Speicher** | Namespaces verwalten, Schlüssel suchen, Werte im Editor ändern und speichern. |
+| **R2** | Buckets anzeigen, erstellen, löschen. |
+| **Pages** | Deployments, Build-Logs, neuen Build starten, Rollback, Variablen (Produktion/Vorschau), Build-Einstellungen, Domains. |
+| **Domains & DNS** | DNS-Einträge anlegen/ändern/löschen, Proxy an/aus, Cache leeren, SSL/HTTPS/Entwicklungsmodus, Worker-Routen. |
+
+> **Hinweis zu Pages:** Cloudflare gibt den Quellcode von Pages-Projekten nicht über die API heraus
+> (er liegt in GitHub/GitLab bzw. wurde hochgeladen). Live-Code-Bearbeitung im Browser geht deshalb bei **Workers**.
+
+## Warum ein eigener Server?
+
+Die Cloudflare-API erlaubt keine Aufrufe direkt aus dem Browser (CORS). Deshalb leitet ein kleiner
+Server (`/api/cf/*`) die Anfragen an `api.cloudflare.com` weiter – und **nur** dorthin.
+Das Token wird dabei **nicht gespeichert**: Es liegt nur in deinem Browser und wird bei jeder Anfrage mitgeschickt.
+
+---
+
+## Variante A: Als Cloudflare Worker veröffentlichen (empfohlen)
+
+Dann ist die Seite unter `https://edge-studio.<deine-subdomain>.workers.dev` von überall erreichbar.
+
+```bash
+npm install
+npx wrangler login                          # einmalig im Browser anmelden
+npx wrangler secret put DASHBOARD_PASSWORD  # Passwort für die Seite festlegen (dringend empfohlen!)
+npm run deploy
+```
+
+Beim Öffnen fragt der Browser nach Benutzername (beliebig) und Passwort.
+Optional kannst du mit `npx wrangler secret put DASHBOARD_USER` auch einen festen Benutzernamen verlangen.
+
+## Variante B: Lokal auf deinem Rechner
+
+Ohne Installation (nur Node.js 18+ nötig):
+
+```bash
+node server.mjs
+```
+
+Dann <http://127.0.0.1:8787> öffnen. Alternativ mit der echten Worker-Laufzeit: `npm install && npm run dev`.
+
+---
+
+## API-Token erstellen
+
+1. <https://dash.cloudflare.com/profile/api-tokens> → **Token erstellen**
+2. Vorlage **„Cloudflare Workers bearbeiten“** oder ein benutzerdefiniertes Token
+3. Nur die Berechtigungen geben, die du brauchst:
+
+| Bereich | Berechtigung | Stufe | Wofür |
+| --- | --- | --- | --- |
+| Konto | Account Settings | Lesen | Konten anzeigen |
+| Konto | Workers Scripts | Bearbeiten | Worker-Code ansehen, ändern, deployen |
+| Konto | Workers KV Storage | Bearbeiten | KV |
+| Konto | D1 | Bearbeiten | Datenbanken & SQL |
+| Konto | Cloudflare Pages | Bearbeiten | Pages |
+| Konto | Workers R2 Storage | Bearbeiten | R2 |
+| Konto | Workers Tail | Lesen | Live-Logs |
+| Zone | Zone | Lesen | Domains anzeigen |
+| Zone | DNS | Bearbeiten | DNS-Einträge |
+| Zone | Zone Settings | Bearbeiten | SSL, HTTPS, Dev-Modus |
+| Zone | Cache Purge | Purge | Cache leeren |
+| Zone | Workers Routes | Bearbeiten | Worker-Routen |
+
+Fehlt eine Berechtigung, funktioniert nur der jeweilige Bereich nicht – der Rest schon.
+
+## Sicherheit
+
+- **Setze `DASHBOARD_PASSWORD`**, wenn die Seite im Internet erreichbar ist.
+- Tokens liegen nur im Browser: „Auf diesem Gerät merken“ = `localStorage`, sonst nur bis der Tab geschlossen wird.
+- Der Proxy leitet ausschließlich an `https://api.cloudflare.com/client/v4/` weiter und lehnt Anfragen von fremden Webseiten ab.
+- Gib Tokens nur die nötigsten Rechte und lösche sie bei Cloudflare, wenn du sie nicht mehr brauchst.
+- Worker, die mit `wrangler deploy` aus einem Projektordner kommen, sind gebündelt: Änderungen im Browser sind sofort live,
+  werden aber beim nächsten `wrangler deploy` aus dem Ordner überschrieben.
+
+## Aufbau
+
+```
+src/worker.js     Cloudflare Worker: liefert die Seite aus, optionaler Passwortschutz
+src/proxy.js      Weiterleitung an die Cloudflare-API (von Worker und Node-Server genutzt)
+server.mjs        Lokaler Server ohne Abhängigkeiten
+public/           Oberfläche (HTML, CSS, JavaScript – kein Build-Schritt nötig)
+  js/views/       Seiten: Workers, D1, KV, R2, Pages, Domains, Tokens
+```
+
+Der Code-Editor (Monaco, der Editor aus VS Code) wird aus dem jsDelivr-CDN geladen.
+Ist das CDN nicht erreichbar, gibt es automatisch ein einfaches Textfeld als Ersatz.

@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "edge-studio",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-12-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    // Der Worker läuft vor jeder Datei, damit der optionale Passwortschutz greift.
+    "run_worker_first": true
+  },
+  "observability": { "enabled": true }
+}
