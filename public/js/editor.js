@@ -3,6 +3,8 @@ import { h } from "./ui.js";
 
 const MONACO_VERSION = "0.52.2";
 const MONACO_BASE = `https://cdn.jsdelivr.net/npm/monaco-editor@${MONACO_VERSION}/min`;
+// Prüfsumme von vs/loader.js aus dem npm-Paket monaco-editor@0.52.2 – eine veränderte Datei wird nicht ausgeführt.
+const MONACO_LOADER_SRI = "sha384-pHG02SG8pId94Np3AbPmBEJ1yPqaH0IkJGLSNGXYmuGhkazT8Lr/57WYpbkGjJtu";
 
 let monacoPromise = null;
 
@@ -13,6 +15,9 @@ export function loadMonaco() {
     const timeout = setTimeout(() => resolve(null), 15000);
     const script = document.createElement("script");
     script.src = `${MONACO_BASE}/vs/loader.js`;
+    script.integrity = MONACO_LOADER_SRI;
+    script.crossOrigin = "anonymous";
+    script.referrerPolicy = "no-referrer";
     script.onerror = () => {
       clearTimeout(timeout);
       resolve(null);

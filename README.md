@@ -41,7 +41,8 @@ npm run deploy
 ```
 
 Beim Öffnen fragt der Browser nach Benutzername (beliebig) und Passwort.
-Optional kannst du mit `npx wrangler secret put DASHBOARD_USER` auch einen festen Benutzernamen verlangen.
+Danach gibt es eine eigene Anmeldeseite. Zwei-Faktor (Code aus der Passwörter-App), Passwort ändern und
+„Alle Geräte abmelden“ richtest du bequem in Edge Studio unter **Sicherheit** ein.
 
 ### Automatisch über GitHub deployen
 
@@ -53,7 +54,7 @@ Lege dafür im Repo unter **Settings → Secrets and variables → Actions** die
 | --- | --- |
 | `CLOUDFLARE_API_TOKEN` | API-Token mit „Workers Scripts: Bearbeiten“ |
 | `CLOUDFLARE_ACCOUNT_ID` | deine Konto-ID (Cloudflare-Dashboard → rechte Seitenleiste) |
-| `DASHBOARD_PASSWORD` | Passwort für die Seite (empfohlen) |
+| `DASHBOARD_PASSWORD` | Start-Passwort für die Seite (empfohlen; wird nur gesetzt, wenn der Worker noch keins hat) |
 
 ### Variante ohne „Static Assets“
 
@@ -101,10 +102,22 @@ Fehlt eine Berechtigung, funktioniert nur der jeweilige Bereich nicht – der Re
 
 ## Sicherheit
 
-- **Setze `DASHBOARD_PASSWORD`**, wenn die Seite im Internet erreichbar ist.
+**Was kann jemand, der Link und Passwort kennt?** Ohne eigenen Cloudflare-Token: nichts von dir sehen oder ändern –
+API-Tokens werden nie auf dem Server gespeichert, sondern nur im Browser des Geräts, auf dem sie eingegeben wurden.
+Mit eingeschaltetem **Zwei-Faktor** kommt er nicht einmal auf die Seite.
+
+| Schutz | Wie |
+| --- | --- |
+| Anmeldung | Eigene Login-Seite, Passwort (`DASHBOARD_PASSWORD`) + optional 6-stelliger Code (`DASHBOARD_TOTP_SECRET`, RFC 6238). Sitzungs-Cookie `HttpOnly`, `Secure`, `SameSite=Lax`, signiert (HMAC-SHA-256); 12 Stunden bzw. 30 Tage mit „angemeldet bleiben“. |
+| Raten verhindern | Max. 8 Versuche pro IP in 15 Minuten (+ Cloudflare-Rate-Limit-Binding `LOGIN_LIMITER`, 5/Minute), Wartezeit bei Fehlern, jeder Code nur einmal gültig. |
+| Abmelden | „Seite sperren“ (dieses Gerät), „Alle Geräte abmelden“ (`SESSION_SECRET` wird neu gesetzt). Passwort- oder 2FA-Änderung beendet ebenfalls alle Sitzungen. |
+| Eingeschleuster Code (XSS) | Strenge Content-Security-Policy (nur eigene Skripte + Monaco in fester Version), Monaco-Lader mit Prüfsumme (SRI), keine HTML-Einfügung von Daten, Links nur `http(s)`. |
+| Weiterleitung `/api/cf/*` | Nur nach Anmeldung, nur `fetch` von derselben Seite (kein Öffnen als Seite, keine fremden Seiten), Antworten mit `sandbox`-CSP, nur an `api.cloudflare.com`. |
+| Sonstiges | Kein Einbetten in fremde Seiten (Clickjacking), HSTS, `noindex`, kein Referrer an fremde Seiten, Logging des Workers aus. |
+
 - Tokens liegen nur im Browser: „Auf diesem Gerät merken“ = `localStorage`, sonst nur bis der Tab geschlossen wird.
-- Der Proxy leitet ausschließlich an `https://api.cloudflare.com/client/v4/` weiter und lehnt Anfragen von fremden Webseiten ab.
-- Gib Tokens nur die nötigsten Rechte und lösche sie bei Cloudflare, wenn du sie nicht mehr brauchst.
+- Gib Tokens nur die nötigsten Rechte und lösche sie bei Cloudflare, wenn du sie nicht mehr brauchst. Den Global API Key besser nicht verwenden.
+- Notfall (2FA-App verloren): Bei Cloudflare im Worker `edge-studio` unter Einstellungen → Variablen das Secret `DASHBOARD_TOTP_SECRET` löschen.
 - Worker, die mit `wrangler deploy` aus einem Projektordner kommen, sind gebündelt: Änderungen im Browser sind sofort live,
   werden aber beim nächsten `wrangler deploy` aus dem Ordner überschrieben.
 - Cloudflare liefert beim Herunterladen keinen Modultyp mit. Edge Studio erkennt ihn selbst (Hauptmodul = ES-Modul,

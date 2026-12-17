@@ -49,7 +49,12 @@ const FILES = ${JSON.stringify(files)};
 
 export default createHandler(async (request) => {
   const url = new URL(request.url);
-  let p = decodeURIComponent(url.pathname);
+  let p;
+  try {
+    p = decodeURIComponent(url.pathname);
+  } catch {
+    return new Response("Ungültiger Pfad", { status: 400 });
+  }
   if (p.endsWith("/")) p += "index.html";
   const file = FILES[p];
   if (!file || (request.method !== "GET" && request.method !== "HEAD")) {

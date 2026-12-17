@@ -1,6 +1,6 @@
 // Einstiegspunkt: Anmeldung, Layout, Router.
 import { store } from "./store.js";
-import { verifyProfile, describeError, cf } from "./api.js";
+import { verifyProfile, describeError, cf, checkLogin } from "./api.js";
 import { h, icon, toast, spinner, errorState, btn } from "./ui.js";
 import { renderLogin, renderTokens } from "./views/tokens.js";
 import { renderOverview } from "./views/overview.js";
@@ -12,6 +12,7 @@ import { renderKV, renderKVDetail } from "./views/kv.js";
 import { renderR2 } from "./views/r2.js";
 import { renderZones, renderZoneDetail } from "./views/zones.js";
 import { renderSearch } from "./views/search.js";
+import { renderSecurity } from "./views/security.js";
 
 const NAV = [
   { hash: "#/", label: "Übersicht", icon: "home", match: /^\/$/ },
@@ -23,6 +24,7 @@ const NAV = [
   { hash: "#/r2", label: "R2-Buckets", icon: "bucket", match: /^\/r2/ },
   { hash: "#/zones", label: "Domains & DNS", icon: "globe", match: /^\/zones/ },
   { hash: "#/tokens", label: "API-Tokens", icon: "key", match: /^\/tokens/ },
+  { hash: "#/sicherheit", label: "Sicherheit", icon: "shield", match: /^\/sicherheit/ },
 ];
 
 const ROUTES = [
@@ -40,6 +42,7 @@ const ROUTES = [
   [/^\/zones\/([^/]+)$/, renderZoneDetail],
   [/^\/tokens$/, renderTokens],
   [/^\/suche$/, renderSearch],
+  [/^\/sicherheit$/, renderSecurity],
 ];
 
 export const app = {
@@ -250,7 +253,16 @@ function renderShell() {
       "div.sidebar-foot",
       h("div.small.muted", "Angemeldet mit"),
       h("div.profile-name", app.profile.name),
-      btn("Abmelden", {
+      app.session?.protected
+        ? btn("Seite sperren", {
+            small: true,
+            kind: "ghost",
+            icon: "lock",
+            title: "Abmelden von dieser Seite – zum Öffnen braucht man wieder das Passwort",
+            onClick: lockPage,
+          })
+        : null,
+      btn("Token abmelden", {
         small: true,
         kind: "ghost",
         icon: "logout",
@@ -289,10 +301,37 @@ function renderShell() {
   );
 
   viewEl = h("div.view");
-  root.append(h("div.app", sidebar, h("div.main-col", topbar, h("main.main", viewEl))), h("div.nav-backdrop", { onClick: () => document.body.classList.remove("nav-open") }));
+  const unprotected =
+    app.session && !app.session.protected && !isLocalHost()
+      ? h("div.sec-banner", "⚠ Diese Seite ist nicht durch ein Passwort geschützt – jeder mit dem Link kann sie öffnen. ", h("a", { href: "#/sicherheit" }, "Jetzt Passwort festlegen →"))
+      : null;
+  root.append(h("div.app", sidebar, h("div.main-col", topbar, unprotected, h("main.main", viewEl))), h("div.nav-backdrop", { onClick: () => document.body.classList.remove("nav-open") }));
+}
+
+async function lockPage() {
+  try {
+    await fetch("/api/logout", { method: "POST" });
+  } finally {
+    location.href = "/login";
+  }
+}
+
+async function loadSession() {
+  try {
+    const res = await fetch("/api/session", { headers: { accept: "application/json" } });
+    checkLogin(res);
+    app.session = res.ok ? await res.json() : null;
+  } catch {
+    app.session = null;
+  }
+}
+
+function isLocalHost() {
+  return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 }
 
 async function boot({ forceLogin = false } = {}) {
+  if (app.session === undefined) await loadSession();
   app.cleanup && app.cleanup();
   app.cleanup = null;
   app.leaveGuard = null;

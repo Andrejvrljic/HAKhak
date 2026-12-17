@@ -4,7 +4,9 @@ name: Deploy zu Cloudflare
 # Benötigte Repository-Secrets (Settings → Secrets and variables → Actions):
 #   CLOUDFLARE_API_TOKEN   – API-Token mit "Workers Scripts: Bearbeiten"
 #   CLOUDFLARE_ACCOUNT_ID  – deine Konto-ID
-#   DASHBOARD_PASSWORD     – (empfohlen) Passwort, mit dem die Seite geschützt wird
+#   DASHBOARD_PASSWORD     – (empfohlen) Start-Passwort der Seite. Wird nur gesetzt, wenn der Worker
+#                            noch keins hat – ein später auf der Seite „Sicherheit“ geändertes
+#                            Passwort wird also nicht überschrieben.
 
 on:
   push:
@@ -39,13 +41,18 @@ jobs:
           fi
 
       - name: Worker deployen
-        run: npx --yes wrangler@4 deploy
+        run: npx --yes wrangler@4.175.0 deploy
 
-      - name: Seitenpasswort setzen
+      - name: Start-Passwort setzen (nur wenn noch keins existiert)
         if: env.HAS_PASSWORD == 'true'
         env:
           DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
-        run: printf '%s' "$DASHBOARD_PASSWORD" | npx --yes wrangler@4 secret put DASHBOARD_PASSWORD
+        run: |
+          if npx --yes wrangler@4.175.0 secret list --format json | grep -q '"DASHBOARD_PASSWORD"'; then
+            echo "Passwort existiert bereits – bleibt unverändert."
+          else
+            printf '%s' "$DASHBOARD_PASSWORD" | npx --yes wrangler@4.175.0 secret put DASHBOARD_PASSWORD
+          fi
 
       - name: Hinweis ohne Passwort
         if: env.HAS_PASSWORD != 'true'

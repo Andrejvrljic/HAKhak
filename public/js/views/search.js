@@ -109,7 +109,8 @@ export async function renderSearch(root, _params, query) {
     const tasks = [];
     const tick = (label) => {
       done++;
-      if (!stale()) progress.innerHTML = `<span class="spin spin-sm"></span> Durchsuche ${label} … (${done}/${total})`;
+      if (stale()) return;
+      progress.replaceChildren(h("span.spin.spin-sm"), ` Durchsuche ${label} … (${done}/${total})`);
     };
 
     const codeGroup = group("Im Code", "worker", 0, "Klick öffnet den Editor genau an dieser Stelle");

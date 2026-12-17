@@ -33,11 +33,20 @@ const PASS_REQUEST_HEADERS = [
 ];
 
 const MAX_BODY_BYTES = 100 * 1024 * 1024; // 100 MB
+const ALLOWED_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
+
+// Antworten der Weiterleitung dürfen nie als Seite (mit Skripten) dargestellt werden.
+const PROXY_RESPONSE_HEADERS = {
+  "cache-control": "no-store",
+  "content-security-policy": "default-src 'none'; sandbox; frame-ancestors 'none'",
+  "x-content-type-options": "nosniff",
+  "cross-origin-resource-policy": "same-origin",
+};
 
 function jsonError(status, message) {
   return new Response(
     JSON.stringify({ success: false, errors: [{ code: status, message }], messages: [], result: null }),
-    { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } },
+    { status, headers: { ...PROXY_RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8" } },
   );
 }
 
@@ -58,11 +67,16 @@ export async function proxyToCloudflare(request, options = {}) {
   // Header "X-CF-Token" nicht ohne CORS-Preflight setzen, und Preflights
   // beantworten wir nicht. Zusätzlich prüfen wir Sec-Fetch-Site, falls vorhanden.
   const fetchSite = request.headers.get("sec-fetch-site");
-  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+  if (fetchSite && fetchSite !== "same-origin") {
     return jsonError(403, "Cross-Site-Anfragen sind nicht erlaubt");
   }
-  if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204 });
+  // Nur fetch()-Aufrufe der Oberfläche – kein Öffnen als Seite, kein Einbetten.
+  const fetchDest = request.headers.get("sec-fetch-dest");
+  if (fetchDest && fetchDest !== "empty") {
+    return jsonError(403, "Die API-Weiterleitung kann nicht direkt geöffnet werden");
+  }
+  if (!ALLOWED_METHODS.has(request.method)) {
+    return jsonError(405, "Methode nicht erlaubt");
   }
 
   // Ziel-URL bauen und sicherstellen, dass sie innerhalb der API-Basis bleibt.
@@ -109,10 +123,10 @@ export async function proxyToCloudflare(request, options = {}) {
   try {
     upstream = await fetch(target.toString(), init);
   } catch (err) {
-    return jsonError(502, `Cloudflare-API nicht erreichbar: ${err && err.message ? err.message : err}`);
+    return jsonError(502, "Cloudflare-API nicht erreichbar");
   }
 
-  const out = new Headers({ "cache-control": "no-store" });
+  const out = new Headers(PROXY_RESPONSE_HEADERS);
   for (const name of PASS_RESPONSE_HEADERS) {
     const value = upstream.headers.get(name);
     if (value) out.set(name, value);
@@ -121,40 +135,31 @@ export async function proxyToCloudflare(request, options = {}) {
   return new Response(noBody ? null : upstream.body, { status: upstream.status, headers: out });
 }
 
-/** Zeitkonstanter Passwortvergleich für den optionalen Seitenschutz. */
-export async function checkBasicAuth(request, expectedPassword, expectedUser) {
-  const header = request.headers.get("authorization") || "";
-  if (!header.toLowerCase().startsWith("basic ")) return false;
-  let decoded = "";
-  try {
-    decoded = atob(header.slice(6).trim());
-  } catch {
-    return false;
-  }
-  const idx = decoded.indexOf(":");
-  const user = idx >= 0 ? decoded.slice(0, idx) : "";
-  const pass = idx >= 0 ? decoded.slice(idx + 1) : decoded;
-  const userOk = expectedUser ? await safeEqual(user, expectedUser) : true;
-  const passOk = await safeEqual(pass, expectedPassword);
-  return userOk && passOk;
-}
-
-async function safeEqual(a, b) {
-  const enc = new TextEncoder();
-  const [ha, hb] = await Promise.all([
-    crypto.subtle.digest("SHA-256", enc.encode(String(a))),
-    crypto.subtle.digest("SHA-256", enc.encode(String(b))),
-  ]);
-  const va = new Uint8Array(ha);
-  const vb = new Uint8Array(hb);
-  let diff = 0;
-  for (let i = 0; i < va.length; i++) diff |= va[i] ^ vb[i];
-  return diff === 0;
-}
+/** Sicherheits-Header für alle Antworten der Oberfläche. */
+const MONACO = "https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/";
+export const APP_CSP = [
+  "default-src 'none'",
+  `script-src 'self' ${MONACO}`,
+  `style-src 'self' 'unsafe-inline' ${MONACO}`,
+  `font-src 'self' data: ${MONACO}`,
+  "img-src 'self' data: blob:",
+  `connect-src 'self' wss://tail.developers.workers.dev ${MONACO}`,
+  "worker-src 'self' data: blob:",
+  "frame-src https:",
+  "manifest-src 'self'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "object-src 'none'",
+].join("; ");
 
 export const SECURITY_HEADERS = {
   "x-frame-options": "DENY",
   "x-content-type-options": "nosniff",
-  "referrer-policy": "no-referrer",
-  "permissions-policy": "camera=(), microphone=(), geolocation=()",
+  "referrer-policy": "same-origin",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "same-origin",
+  "strict-transport-security": "max-age=31536000",
+  "x-robots-tag": "noindex, nofollow",
 };

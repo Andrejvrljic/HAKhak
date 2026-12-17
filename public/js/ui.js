@@ -20,7 +20,6 @@ export function h(tag, attrs, ...children) {
       else if (k === "class") el.className += (el.className ? " " : "") + v;
       else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
       else if (k === "dataset") Object.assign(el.dataset, v);
-      else if (k === "html") el.innerHTML = v;
       else if (k in el && typeof v !== "string") el[k] = v;
       else el.setAttribute(k, v === true ? "" : v);
     }
@@ -59,6 +58,7 @@ const ICONS = {
   file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   logout: '<path d="M15 4h4v16h-4"/><path d="M10 8l-4 4 4 4M6 12h10"/>',
   eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   check: '<path d="M5 12l5 5L20 7"/>',
@@ -75,7 +75,7 @@ const ICONS = {
 export function icon(name, size = 16) {
   const span = document.createElement("span");
   span.className = "icon";
-  span.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
+  span.innerHTML = `<svg width="${Number(size) || 16}" height="${Number(size) || 16}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
   return span;
 }
 
@@ -477,8 +477,22 @@ export function pageHeader(title, subtitle, actions = []) {
   );
 }
 
+/** Nur sichere Ziele (http/https oder seiteninterne #-Links) – nie javascript:/data:. */
+export function safeHref(href) {
+  const s = String(href ?? "").trim();
+  if (s.startsWith("#/") || s === "#") return s;
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export function link(href, text, external = false) {
-  return h("a", external ? { href, target: "_blank", rel: "noopener noreferrer" } : { href }, text, external ? icon("external", 12) : null);
+  const safe = safeHref(href);
+  if (!safe) return h("span", text);
+  return h("a", external ? { href: safe, target: "_blank", rel: "noopener noreferrer" } : { href: safe }, text, external ? icon("external", 12) : null);
 }
 
 export function debounce(fn, ms) {

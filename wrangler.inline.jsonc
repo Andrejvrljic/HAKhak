@@ -7,5 +7,8 @@
   "compatibility_date": "2025-12-01",
   "workers_dev": true,
   "preview_urls": false,
-  "observability": { "enabled": true }
+  "observability": { "enabled": false },
+  // Bremst Passwort-Rateversuche (pro IP, zusätzlich zum Zähler im Code)
+  "ratelimits": [{ "name": "LOGIN_LIMITER", "namespace_id": "4207", "simple": { "limit": 5, "period": 60 } }],
+  "vars": { "WORKER_NAME": "edge-studio" }
 }

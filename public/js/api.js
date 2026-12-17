@@ -65,7 +65,16 @@ export async function cfRaw(path, opts = {}) {
     if (err.name === "AbortError") throw err;
     throw new ApiError(`Netzwerkfehler: ${err.message}`, { path });
   }
+  checkLogin(res);
   return res;
+}
+
+/** Ist die Anmeldung an der Seite abgelaufen, zur Login-Seite wechseln. */
+export function checkLogin(res) {
+  if (res.status === 401 && res.headers.get("x-edge-studio-login") === "required") {
+    location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+    throw new ApiError("Anmeldung abgelaufen – bitte neu anmelden.", { status: 401 });
+  }
 }
 
 async function parseEnvelope(res, path) {
