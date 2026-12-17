@@ -13,10 +13,12 @@ import { renderR2 } from "./views/r2.js";
 import { renderZones, renderZoneDetail } from "./views/zones.js";
 import { renderSearch } from "./views/search.js";
 import { renderSecurity } from "./views/security.js";
+import { renderPlayers } from "./views/players.js";
 
 const NAV = [
   { hash: "#/", label: "Übersicht", icon: "home", match: /^\/$/ },
   { hash: "#/suche", label: "Suche", icon: "search", match: /^\/suche/ },
+  { hash: "#/spieler", label: "Spieler & Admins", icon: "users", match: /^\/spieler/ },
   { hash: "#/workers", label: "Workers", icon: "worker", match: /^\/workers/ },
   { hash: "#/pages", label: "Pages", icon: "pages", match: /^\/pages/ },
   { hash: "#/d1", label: "D1-Datenbanken", icon: "db", match: /^\/d1/ },
@@ -42,6 +44,7 @@ const ROUTES = [
   [/^\/zones\/([^/]+)$/, renderZoneDetail],
   [/^\/tokens$/, renderTokens],
   [/^\/suche$/, renderSearch],
+  [/^\/spieler$/, renderPlayers],
   [/^\/sicherheit$/, renderSecurity],
 ];
 

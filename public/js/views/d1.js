@@ -516,6 +516,7 @@ export async function editCellModal({ query, table, column, keyCols, keyVals, va
   const text = json !== null ? JSON.stringify(json, null, 2) : value === null ? "" : String(value);
   const host = h("div.modal-editor");
   const where = keyCols.map((c, i) => `${c}=${keyVals[i]}`).join(", ");
+  const isDocStore = table === "docs" && column === "data" && keyCols.includes("coll");
   let editor;
   const m = modal({
     title: title || `${table} · ${column}`,
@@ -540,10 +541,23 @@ export async function editCellModal({ query, table, column, keyCols, keyVals, va
             } catch (err) {
               throw new Error(`Kein gültiges JSON: ${err.message}`);
             }
+            // Spiel-Einstellungen im Dokument-Speicher: Versionsnummer erhöhen, damit das
+            // laufende Spiel die Änderung bemerkt und neu lädt.
+            if (isDocStore && keyVals.includes("game_settings") && parsed && typeof parsed === "object" && Number(parsed.version) === Number(json.version) && Number.isFinite(Number(json.version))) {
+              parsed.version = Number(json.version) + 1;
+            }
             next = JSON.stringify(parsed); // kompakt speichern wie vorher
           }
           const cond = keyCols.map((c) => `${c === "rowid" ? "rowid" : q(c)} = ?`).join(" AND ");
           await query(`UPDATE ${q(table)} SET ${q(column)} = ? WHERE ${cond}`, [next, ...keyVals]);
+          if (isDocStore) {
+            // Zeitstempel wie die Spiele selbst: größer als alle bisherigen, damit Abgleiche es sehen
+            try {
+              await query(`UPDATE docs SET updated = (SELECT MAX(COALESCE(MAX(updated), 0) + 1, ?) FROM docs) WHERE ${cond}`, [Date.now(), ...keyVals]);
+            } catch {
+              /* Tabelle ohne updated-Spalte */
+            }
+          }
           toast("Gespeichert", "success");
           return true;
         },

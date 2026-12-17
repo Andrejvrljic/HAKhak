@@ -8,6 +8,7 @@ Eine Weboberfläche, in der du deine **Cloudflare API-Tokens** eingibst, alle Pr
 | Bereich | Funktionen |
 | --- | --- |
 | **Suche** | **Alle Projekte auf einmal durchsuchen** – Code, Variablen & Secrets, D1-Datenbanken und KV-Schlüssel. Schnellsuche-Knöpfe wie „Admins“, „Geld & Coins“, „Bans & Kicks“; ähnliche Begriffe werden mitgesucht (admin → moderator). Treffer direkt bearbeiten: Variable ändern, Secret neu setzen, JSON-Einstellungen in der Datenbank ändern (wird vor dem Speichern geprüft) oder im Editor genau an der Stelle öffnen. Im Editor: Suche mit `Strg+Umschalt+F` und Liste aller Bereiche (Module, Funktionen, Konstanten, Routen). Fremd-Bibliotheken aus `node_modules` werden ausgeblendet. |
+| **Spieler & Admins** | **Spieler in deinen Spielen verwalten** – erkennt die Spiele in deinen D1-Datenbanken automatisch. Admins ernennen und entfernen (je nach Spiel über die Worker-Variable `ADMIN_NAMES`, die Spiel-Einstellungen oder die Tabelle `admin_roles`), Spieler sperren und entsperren (auch auf Zeit mit Grund), Münzen/XP/Level ändern, Gegenstände geben, heilen, rauswerfen, Ansagen an alle schicken, Admin-Code neu setzen, Wartungsmodus. Spielersuche über alle Spiele. Admin-Codes werden nie angezeigt. |
 | **Tokens** | Mehrere API-Tokens (oder Global API Key) speichern, benennen, prüfen, mit einem Klick wechseln. Mehrere Konten pro Token. |
 | **Workers** | Liste aller Worker, neuen Worker aus Vorlage erstellen. **Code-Editor (wie VS Code)** mit mehreren Dateien, `Strg+S` = sofort deployen, **Auto-Deploy** (Änderung geht nach kurzer Tipp-Pause automatisch live), **Live-Vorschau** daneben, Fehlermeldungen von Cloudflare direkt unter dem Editor (der alte Code bleibt dann live). |
 | | Umgebungsvariablen, Secrets, Bindungen (KV, D1, R2, Service, AI) hinzufügen, Kompatibilitätsdatum/-Flags, Logs an/aus. |
@@ -131,7 +132,7 @@ src/worker.js     Cloudflare Worker: liefert die Seite aus, optionaler Passworts
 src/proxy.js      Weiterleitung an die Cloudflare-API (von Worker und Node-Server genutzt)
 server.mjs        Lokaler Server ohne Abhängigkeiten
 public/           Oberfläche (HTML, CSS, JavaScript – kein Build-Schritt nötig)
-  js/views/       Seiten: Suche, Workers, D1, KV, R2, Pages, Domains, Tokens
+  js/views/       Seiten: Suche, Spieler & Admins, Workers, D1, KV, R2, Pages, Domains, Tokens
   js/search.js    Suchlogik: Begriffe/Synonyme, Treffer, Bereiche, node_modules-Erkennung
 ```
 

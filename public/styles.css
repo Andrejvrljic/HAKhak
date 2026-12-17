@@ -501,3 +501,32 @@ a.sr-where:hover { color: var(--accent-2); }
 .code-input { max-width: 160px; font-size: 20px; letter-spacing: 0.25em; text-align: center; }
 .sec-banner { background: rgba(255, 184, 77, 0.12); border-bottom: 1px solid rgba(255, 184, 77, 0.35); color: #ffd699; padding: 8px 16px; font-size: 13px; }
 .sec-banner a { color: #ffb84d; font-weight: 600; }
+
+/* ---------- Spieler & Admins ---------- */
+.player-search { display: flex; flex-direction: column; gap: 12px; }
+.player-search .search { height: 40px; }
+.player-search .search .input { height: 38px; font-size: 15px; }
+.section-title { font-size: 15px; margin: 20px 0 10px; color: var(--text-2); font-weight: 600; }
+.game-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.game-card { display: flex; flex-direction: column; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; color: var(--text); transition: border-color 0.12s, transform 0.12s; }
+.game-card:hover { border-color: var(--accent); text-decoration: none; transform: translateY(-1px); }
+.game-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.game-card-head strong { font-size: 15px; overflow-wrap: anywhere; }
+.game-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; font-size: 13px; color: var(--text-2); }
+.game-stats span { display: inline-flex; align-items: center; gap: 4px; }
+.game-title { font-size: 19px; margin: 0; }
+.back-link { display: inline-block; margin-bottom: 12px; color: var(--text-2); font-size: 13.5px; }
+.help-list { margin: 8px 0 4px; padding-left: 18px; color: var(--text-2); font-size: 13.5px; }
+.help-list li + li { margin-top: 4px; }
+.row-actions.left { justify-content: flex-start; }
+.admin-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px 0 10px; border-radius: 20px; background: var(--blue-bg); color: var(--blue); font-weight: 600; font-size: 13px; }
+.admin-chip small { padding-right: 6px; font-weight: 500; }
+.chip-x { border: none; background: transparent; color: inherit; font-size: 17px; line-height: 1; width: 22px; height: 22px; border-radius: 50%; cursor: pointer; }
+.chip-x:hover { background: rgba(0, 0, 0, 0.15); }
+.admin-add { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.admin-add .input { flex: 1; min-width: 180px; }
+.action-list { display: flex; flex-direction: column; gap: 6px; }
+.action-item { display: flex; align-items: center; gap: 12px; text-align: left; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--text); font: inherit; cursor: pointer; }
+.action-item:hover { border-color: var(--accent); }
+.action-item span { display: flex; flex-direction: column; gap: 2px; }
+.action-item small { font-size: 12.5px; }
