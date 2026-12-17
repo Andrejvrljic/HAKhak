@@ -1,6 +1,6 @@
 // Anmeldung (Token eingeben) und Token-Verwaltung.
 import { store, uid } from "../store.js";
-import { verifyProfile, describeError } from "../api.js";
+import { verifyProfile, describeError, cleanToken, tokenHint } from "../api.js";
 import { h, btn, icon, toast, confirmDialog, formModal, pageHeader, badge, link } from "../ui.js";
 import { app } from "../main.js";
 
@@ -95,17 +95,17 @@ function tokenForm({ onSaved, compact = false }) {
         error.hidden = true;
         const profile = {
           id: uid(),
-          name: name.value.trim() || (type === "token" ? `Token ${maskSecret(token.value.trim()).slice(-4)}` : email.value.trim()),
+          name: name.value.trim() || (type === "token" ? `Token ${maskSecret(cleanToken(token.value)).slice(-4)}` : email.value.trim()),
           type,
           remember: remember.checked,
           createdAt: new Date().toISOString(),
         };
         if (type === "token") {
-          profile.token = token.value.trim();
+          profile.token = cleanToken(token.value);
           if (!profile.token) return showError("Bitte ein API-Token eingeben.");
         } else {
           profile.email = email.value.trim();
-          profile.key = key.value.trim();
+          profile.key = cleanToken(key.value);
           if (!profile.email || !profile.key) return showError("Bitte E-Mail und Global API Key eingeben.");
         }
         submit.disabled = true;
@@ -119,7 +119,8 @@ function tokenForm({ onSaved, compact = false }) {
           toast(`Verbunden: ${accounts.length} Konto/Konten gefunden`, "success");
           onSaved(profile);
         } catch (err) {
-          showError(`Verbindung fehlgeschlagen: ${describeError(err)}`);
+          const invalid = type === "token" && (err?.errors || []).some((x) => x.code === 1000 || x.code === 6003 || x.code === 9109) ;
+          showError(`Verbindung fehlgeschlagen: ${describeError(err)}${invalid ? `\n\n${tokenHint(profile.token)}` : ""}`);
         } finally {
           submit.disabled = false;
           submit.classList.remove("is-busy");

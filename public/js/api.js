@@ -121,6 +121,27 @@ export async function cfAll(path, opts = {}) {
 }
 
 /** Prüft ein Profil und lädt die Konten, auf die es Zugriff hat. */
+/**
+ * Bereinigt einen eingefügten Token: Zeilenumbrüche/Leerzeichen (z. B. aus Chat-Apps),
+ * unsichtbare Zeichen, Anführungszeichen, "Bearer " oder einen ganzen curl-Befehl.
+ */
+export function cleanToken(raw = "") {
+  let t = String(raw).replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, "");
+  const i = t.search(/Bearer\s/i);
+  if (i !== -1) t = (/^[A-Za-z0-9_\-.]+/.exec(t.slice(i + 6).replace(/\s+/g, "")) || [""])[0];
+  return t.replace(/\s+/g, "").replace(/^["'„“”‘’`]+|["'„“”‘’`]+$/g, "");
+}
+
+/** Typische Verwechslungen beim Einfügen erkennen (ohne den Token anzuzeigen). */
+export function tokenHint(token = "") {
+  const n = token.length;
+  if (/^[0-9a-f]{37}$/i.test(token)) return "Das sieht aus wie ein Global API Key (37 Zeichen). Wähle dafür oben „Global API Key“ und gib zusätzlich die E-Mail-Adresse an.";
+  if (/^[0-9a-f]{32}$/i.test(token)) return "Das sieht aus wie eine Token-ID oder Konto-ID (32 Zeichen), nicht wie der Token selbst. Der eigentliche Token wird bei Cloudflare nur einmal direkt nach dem Erstellen angezeigt – sonst bei Cloudflare „Token neu generieren“ (Roll) und den neuen Wert kopieren.";
+  if (/[^A-Za-z0-9_\-.]/.test(token)) return `Im eingefügten Text sind Zeichen, die in keinem Token vorkommen (${n} Zeichen). Bitte direkt mit dem Kopieren-Knopf bei Cloudflare kopieren.`;
+  if (n < 40) return `Der eingefügte Token ist mit ${n} Zeichen zu kurz – wahrscheinlich nicht vollständig kopiert.`;
+  return `Cloudflare kennt diesen Token nicht (${n} Zeichen eingefügt). Mögliche Gründe: unvollständig kopiert, bei Cloudflare gelöscht/neu generiert, abgelaufen, oder er gehört zu einem anderen Cloudflare-Konto.`;
+}
+
 export async function verifyProfile(profile) {
   let accounts = [];
   let accountsError = null;
