@@ -60,7 +60,14 @@ function tokenForm({ onSaved, compact = false }) {
     for (const el of [token, key]) el.type = el.type === "password" ? "text" : "password";
   } }, icon("eye", 14));
 
-  const tokenRow = h("div.field", h("label", "API-Token"), h("div.input-group", token, showBtn));
+  const accountId = h("input.input.mono", { placeholder: "nur bei Konto-Tokens (cfat_…) nötig – 32 Zeichen", autocomplete: "off", spellcheck: "false" });
+  const accountRow = h(
+    "div.field",
+    h("label", "Konto-ID (optional)"),
+    accountId,
+    h("p.help", "Bei Cloudflare auf der Startseite des Kontos rechts unter „Account ID“ – oder in der Adresszeile: dash.cloudflare.com/", h("b", "<Konto-ID>"), "/…"),
+  );
+  const tokenRow = h("div", h("div.field", h("label", "API-Token"), h("div.input-group", token, showBtn)), accountRow);
   const globalRows = h(
     "div",
     { hidden: true },
@@ -103,6 +110,9 @@ function tokenForm({ onSaved, compact = false }) {
         if (type === "token") {
           profile.token = cleanToken(token.value);
           if (!profile.token) return showError("Bitte ein API-Token eingeben.");
+          const accId = (/[0-9a-f]{32}/i.exec(accountId.value) || [""])[0].toLowerCase();
+          if (accountId.value.trim() && !accId) return showError("Die Konto-ID hat 32 Zeichen (0–9, a–f). Bitte prüfen.");
+          if (accId) profile.accountId = accId;
         } else {
           profile.email = email.value.trim();
           profile.key = cleanToken(key.value);

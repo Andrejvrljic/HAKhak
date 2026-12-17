@@ -135,11 +135,14 @@ export function cleanToken(raw = "") {
 /** Typische Verwechslungen beim Einfügen erkennen (ohne den Token anzuzeigen). */
 export function tokenHint(token = "") {
   const n = token.length;
+  if (/^cfat_/i.test(token)) return "Das ist ein Konto-Token (beginnt mit „cfat_“). Trag unten zusätzlich die Konto-ID ein – du findest sie bei Cloudflare auf der Startseite des Kontos rechts unter „Account ID“ (32 Zeichen).";
+  if (/^v1\.0-/i.test(token)) return "Das ist ein Origin-CA-Schlüssel (für Zertifikate), kein API-Token.";
+  if (/^[0-9a-f]{64}$/i.test(token)) return "Das sieht aus wie ein R2 „Secret Access Key“ (64 Zeichen) – das ist ein S3-Zugangsschlüssel, kein API-Token. Beim Erstellen von R2-Tokens zeigt Cloudflare oben zusätzlich einen „Token value“ – der ist der richtige.";
   if (/^[0-9a-f]{37}$/i.test(token)) return "Das sieht aus wie ein Global API Key (37 Zeichen). Wähle dafür oben „Global API Key“ und gib zusätzlich die E-Mail-Adresse an.";
   if (/^[0-9a-f]{32}$/i.test(token)) return "Das sieht aus wie eine Token-ID oder Konto-ID (32 Zeichen), nicht wie der Token selbst. Der eigentliche Token wird bei Cloudflare nur einmal direkt nach dem Erstellen angezeigt – sonst bei Cloudflare „Token neu generieren“ (Roll) und den neuen Wert kopieren.";
   if (/[^A-Za-z0-9_\-.]/.test(token)) return `Im eingefügten Text sind Zeichen, die in keinem Token vorkommen (${n} Zeichen). Bitte direkt mit dem Kopieren-Knopf bei Cloudflare kopieren.`;
   if (n < 40) return `Der eingefügte Token ist mit ${n} Zeichen zu kurz – wahrscheinlich nicht vollständig kopiert.`;
-  return `Cloudflare kennt diesen Token nicht (${n} Zeichen eingefügt). Mögliche Gründe: unvollständig kopiert, bei Cloudflare gelöscht/neu generiert, abgelaufen, oder er gehört zu einem anderen Cloudflare-Konto.`;
+  return `Cloudflare kennt diesen Token nicht (${n} Zeichen eingefügt, beginnt mit „${token.slice(0, 5)}“). Mögliche Gründe: unvollständig kopiert, bei Cloudflare gelöscht oder neu generiert („Roll“), abgelaufen – oder es ist ein Konto-Token: dann unten die Konto-ID eintragen.`;
 }
 
 export async function verifyProfile(profile) {
@@ -159,7 +162,9 @@ export async function verifyProfile(profile) {
     } catch (err) {
       tokenError = err;
       // Konto-eigene Tokens werden über das Konto geprüft
-      for (const acc of accounts) {
+      const candidates = [...accounts];
+      if (profile.accountId && !candidates.some((a) => a.id === profile.accountId)) candidates.unshift({ id: profile.accountId });
+      for (const acc of candidates) {
         try {
           token = await cf(`accounts/${acc.id}/tokens/verify`, { profile });
           tokenError = null;
@@ -178,6 +183,16 @@ export async function verifyProfile(profile) {
     }
   }
 
+  // Konto-Token ohne Recht, Konten aufzulisten: das angegebene Konto direkt verwenden
+  if (token && !accounts.length && profile.accountId) {
+    let name = `Konto ${profile.accountId.slice(0, 8)}…`;
+    try {
+      name = (await cf(`accounts/${profile.accountId}`, { profile }))?.name || name;
+    } catch {
+      /* Name ist nur Komfort */
+    }
+    accounts = [{ id: profile.accountId, name }];
+  }
   if (token && token.status && token.status !== "active") {
     throw new ApiError(`Token-Status: ${token.status}`);
   }
