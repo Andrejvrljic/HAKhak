@@ -7,6 +7,7 @@ Eine Weboberfläche, in der du deine **Cloudflare API-Tokens** eingibst, alle Pr
 
 | Bereich | Funktionen |
 | --- | --- |
+| **Suche** | **Alle Projekte auf einmal durchsuchen** – Code, Variablen & Secrets, D1-Datenbanken und KV-Schlüssel. Schnellsuche-Knöpfe wie „Admins“, „Geld & Coins“, „Bans & Kicks“; ähnliche Begriffe werden mitgesucht (admin → moderator). Treffer direkt bearbeiten: Variable ändern, Secret neu setzen, JSON-Einstellungen in der Datenbank ändern (wird vor dem Speichern geprüft) oder im Editor genau an der Stelle öffnen. Im Editor: Suche mit `Strg+Umschalt+F` und Liste aller Bereiche (Module, Funktionen, Konstanten, Routen). Fremd-Bibliotheken aus `node_modules` werden ausgeblendet. |
 | **Tokens** | Mehrere API-Tokens (oder Global API Key) speichern, benennen, prüfen, mit einem Klick wechseln. Mehrere Konten pro Token. |
 | **Workers** | Liste aller Worker, neuen Worker aus Vorlage erstellen. **Code-Editor (wie VS Code)** mit mehreren Dateien, `Strg+S` = sofort deployen, **Auto-Deploy** (Änderung geht nach kurzer Tipp-Pause automatisch live), **Live-Vorschau** daneben, Fehlermeldungen von Cloudflare direkt unter dem Editor (der alte Code bleibt dann live). |
 | | Umgebungsvariablen, Secrets, Bindungen (KV, D1, R2, Service, AI) hinzufügen, Kompatibilitätsdatum/-Flags, Logs an/aus. |
@@ -106,6 +107,9 @@ Fehlt eine Berechtigung, funktioniert nur der jeweilige Bereich nicht – der Re
 - Gib Tokens nur die nötigsten Rechte und lösche sie bei Cloudflare, wenn du sie nicht mehr brauchst.
 - Worker, die mit `wrangler deploy` aus einem Projektordner kommen, sind gebündelt: Änderungen im Browser sind sofort live,
   werden aber beim nächsten `wrangler deploy` aus dem Ordner überschrieben.
+- Cloudflare liefert beim Herunterladen keinen Modultyp mit. Edge Studio erkennt ihn selbst (Hauptmodul = ES-Modul,
+  von Wrangler eingebettete Dateien wie `./<hash>-index.html` = Text) und zeigt ihn oben im Editor an – dort lässt er sich auch ändern.
+- Spiele lesen manche Einstellungen aus der Datenbank nur beim Start einer Runde/eines Raums: Änderungen wirken dann erst danach.
 
 ## Aufbau
 
@@ -114,7 +118,8 @@ src/worker.js     Cloudflare Worker: liefert die Seite aus, optionaler Passworts
 src/proxy.js      Weiterleitung an die Cloudflare-API (von Worker und Node-Server genutzt)
 server.mjs        Lokaler Server ohne Abhängigkeiten
 public/           Oberfläche (HTML, CSS, JavaScript – kein Build-Schritt nötig)
-  js/views/       Seiten: Workers, D1, KV, R2, Pages, Domains, Tokens
+  js/views/       Seiten: Suche, Workers, D1, KV, R2, Pages, Domains, Tokens
+  js/search.js    Suchlogik: Begriffe/Synonyme, Treffer, Bereiche, node_modules-Erkennung
 ```
 
 Der Code-Editor (Monaco, der Editor aus VS Code) wird aus dem jsDelivr-CDN geladen.

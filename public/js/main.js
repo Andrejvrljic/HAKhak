@@ -11,9 +11,11 @@ import { renderD1, renderD1Detail } from "./views/d1.js";
 import { renderKV, renderKVDetail } from "./views/kv.js";
 import { renderR2 } from "./views/r2.js";
 import { renderZones, renderZoneDetail } from "./views/zones.js";
+import { renderSearch } from "./views/search.js";
 
 const NAV = [
   { hash: "#/", label: "Übersicht", icon: "home", match: /^\/$/ },
+  { hash: "#/suche", label: "Suche", icon: "search", match: /^\/suche/ },
   { hash: "#/workers", label: "Workers", icon: "worker", match: /^\/workers/ },
   { hash: "#/pages", label: "Pages", icon: "pages", match: /^\/pages/ },
   { hash: "#/d1", label: "D1-Datenbanken", icon: "db", match: /^\/d1/ },
@@ -37,6 +39,7 @@ const ROUTES = [
   [/^\/zones$/, renderZones],
   [/^\/zones\/([^/]+)$/, renderZoneDetail],
   [/^\/tokens$/, renderTokens],
+  [/^\/suche$/, renderSearch],
 ];
 
 export const app = {
@@ -262,10 +265,25 @@ function renderShell() {
     ),
   );
 
+  const topSearch = h("input.input.input-sm", { type: "search", placeholder: "Suchen … z. B. admin", "aria-label": "Überall suchen", spellcheck: "false" });
+  const searchForm = h(
+    "form.top-search",
+    {
+      onSubmit: (e) => {
+        e.preventDefault();
+        const q = topSearch.value.trim();
+        app.navigate(q ? `#/suche?q=${encodeURIComponent(q)}` : "#/suche");
+        topSearch.value = "";
+        topSearch.blur();
+      },
+    },
+    h("div.search", icon("search", 14), topSearch),
+  );
   const topbar = h(
     "header.topbar",
     h("button.btn.btn-ghost.menu-btn", { type: "button", "aria-label": "Menü", onClick: () => document.body.classList.toggle("nav-open") }, icon("menu", 18)),
     accountSelectHost,
+    searchForm,
     h("div.topbar-spacer"),
     h("div.topbar-group", h("span.muted.small", "Token"), profileSelect),
   );

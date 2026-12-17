@@ -3,6 +3,7 @@ import { cf, cfRaw, cfAll, enc, ApiError, describeError } from "../api.js";
 import { h, btn, icon, toast, tabs, table, badge, fmtDate, fmtRelative, fmtBytes, formModal, confirmDialog, modal, toggle, spinner, link, debounce } from "../ui.js";
 import { createEditor, languageFor } from "../editor.js";
 import { store } from "../store.js";
+import { PRESETS, expandTerms, findInText, findSections, splitLibraryHits, snippet, isSearchable } from "../search.js";
 import { app } from "../main.js";
 
 // ---------------------------------------------------------------------------
@@ -23,6 +24,106 @@ function typeForName(name, format) {
       bin: "application/octet-stream",
     }[ext] || "text/plain"
   );
+}
+
+/** Von Wrangler erzeugte Text-/Daten-Module heißen "./<40 Hex-Zeichen>-name.ext". */
+const HASHED_MODULE = /^(?:\.\/)?[0-9a-f]{40}-/i;
+
+/**
+ * Leitet den Modultyp ab, wenn Cloudflare beim Herunterladen keinen mitliefert.
+ * - Hauptmodul: ES-Modul (bzw. Python)
+ * - Wrangler-Text/Daten-Module (Hash-Präfix): Text, .bin → Daten, .wasm → WebAssembly
+ * - sonst nach Dateiendung
+ */
+export function inferModuleType(name, { isMain = false, format = "modules" } = {}) {
+  const ext = (name.split(".").pop() || "").toLowerCase();
+  if (format === "service-worker") return "application/javascript";
+  if (isMain) return ext === "py" ? "text/x-python" : ext === "cjs" ? "application/javascript" : "application/javascript+module";
+  if (ext === "map") return "application/source-map";
+  if (ext === "wasm") return "application/wasm";
+  if (HASHED_MODULE.test(name)) return ext === "bin" ? "application/octet-stream" : "text/plain";
+  return typeForName(name, format);
+}
+
+/** Kurzer, verständlicher Name für einen Modultyp. */
+export function moduleTypeLabel(type = "") {
+  if (/javascript\+module/.test(type)) return "ES-Modul";
+  if (/javascript/.test(type)) return "CommonJS";
+  if (/python/.test(type)) return "Python";
+  if (/wasm/.test(type)) return "WebAssembly";
+  if (/source-map/.test(type)) return "Source-Map";
+  if (/octet-stream/.test(type)) return "Daten";
+  if (/json/.test(type)) return "JSON";
+  if (/^text\//.test(type)) return "Text";
+  return type || "?";
+}
+
+export const MODULE_TYPES = [
+  ["application/javascript+module", "ES-Modul"],
+  ["application/javascript", "CommonJS"],
+  ["text/x-python", "Python"],
+  ["text/plain", "Text"],
+  ["application/json", "JSON"],
+  ["application/octet-stream", "Daten"],
+  ["application/wasm", "WebAssembly"],
+  ["application/source-map", "Source-Map"],
+];
+
+function indexOfBytes(hay, needle, from = 0) {
+  const first = needle[0];
+  outer: for (let i = from; i <= hay.length - needle.length; i++) {
+    if (hay[i] !== first) continue;
+    for (let j = 1; j < needle.length; j++) if (hay[i + j] !== needle[j]) continue outer;
+    return i;
+  }
+  return -1;
+}
+
+/**
+ * Zerlegt einen multipart/form-data-Körper und behält dabei die Header jedes Teils
+ * (formData() verliert die Information, ob ein Teil einen Content-Type hatte).
+ */
+export function parseMultipart(buffer, contentType) {
+  const m = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType || "");
+  if (!m) throw new Error("Multipart-Antwort ohne boundary");
+  const boundary = (m[1] || m[2]).trim();
+  const bytes = new Uint8Array(buffer);
+  const te = new TextEncoder();
+  const td = new TextDecoder();
+  const delim = te.encode("--" + boundary);
+  const parts = [];
+  let pos = indexOfBytes(bytes, delim, 0);
+  while (pos !== -1) {
+    let start = pos + delim.length;
+    if (bytes[start] === 45 && bytes[start + 1] === 45) break; // "--" = Ende
+    if (bytes[start] === 13) start++;
+    if (bytes[start] === 10) start++;
+    const next = indexOfBytes(bytes, delim, start);
+    if (next === -1) break;
+    let end = next;
+    if (bytes[end - 1] === 10) end--;
+    if (bytes[end - 1] === 13) end--;
+    // Header / Body trennen
+    let sep = indexOfBytes(bytes.subarray(start, end), te.encode("\r\n\r\n"));
+    let sepLen = 4;
+    if (sep === -1) {
+      sep = indexOfBytes(bytes.subarray(start, end), te.encode("\n\n"));
+      sepLen = 2;
+    }
+    const headerText = sep === -1 ? "" : td.decode(bytes.subarray(start, start + sep));
+    const body = sep === -1 ? bytes.subarray(start, end) : bytes.subarray(start + sep + sepLen, end);
+    const headers = {};
+    for (const line of headerText.split(/\r?\n/)) {
+      const i = line.indexOf(":");
+      if (i > 0) headers[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
+    }
+    const disp = headers["content-disposition"] || "";
+    const name = /\bname="([^"]*)"/i.exec(disp)?.[1] ?? "";
+    const filename = /\bfilename="([^"]*)"/i.exec(disp)?.[1];
+    parts.push({ name, filename, type: headers["content-type"] || "", body });
+    pos = next;
+  }
+  return parts;
 }
 
 function isTextType(type = "", name = "") {
@@ -55,16 +156,21 @@ async function loadWorkerCode(acc, name, meta) {
   const files = [];
 
   if (contentType.includes("multipart/form-data")) {
-    const form = await res.formData();
-    for (const [field, value] of form.entries()) {
-      if (typeof value === "string") {
-        files.push({ name: field, type: "text/plain", text: value });
-        continue;
+    const parts = parseMultipart(await res.arrayBuffer(), contentType);
+    const td = new TextDecoder();
+    const firstScript = parts.find((p) => /\.(m?js|cjs|py)$/i.test(p.name || p.filename || "") && !HASHED_MODULE.test(p.name || ""));
+    const mainName = entry || firstScript?.name;
+    for (const p of parts) {
+      const fname = p.name || p.filename || "datei";
+      // Ein mitgelieferter Typ hat Vorrang – außer "text/plain" beim Hauptmodul,
+      // das muss immer ausführbar (ESM/CommonJS/Python) bleiben.
+      const isMain = fname === mainName;
+      const type = p.type && !(isMain && /^text\/plain/.test(p.type)) ? p.type.split(";")[0].trim() : inferModuleType(fname, { isMain });
+      if (isTextType(type, fname)) files.push({ name: fname, type, text: td.decode(p.body) });
+      else {
+        const blob = new Blob([p.body], { type });
+        files.push({ name: fname, type, blob, size: blob.size, binary: true });
       }
-      const fname = field || value.name;
-      const type = value.type || typeForName(fname, "modules");
-      if (isTextType(type, fname)) files.push({ name: fname, type, text: await value.text() });
-      else files.push({ name: fname, type, blob: value, size: value.size, binary: true });
     }
   } else {
     const text = await res.text();
@@ -93,7 +199,7 @@ async function loadWorkerCode(acc, name, meta) {
 // ---------------------------------------------------------------------------
 // Seite
 // ---------------------------------------------------------------------------
-export async function renderWorkerDetail(root, [name]) {
+export async function renderWorkerDetail(root, [name], query = new URLSearchParams()) {
   const acc = app.requireAccount();
   app.setTitle(name);
   const [scripts, subdomain] = await Promise.all([cf(`accounts/${acc}/workers/scripts`), app.workersSubdomain()]);
@@ -101,7 +207,7 @@ export async function renderWorkerDetail(root, [name]) {
   if (!meta) throw new Error(`Worker „${name}“ wurde nicht gefunden.`);
   const workerUrl = subdomain ? `https://${name}.${subdomain}.workers.dev` : null;
   const cleanups = [];
-  const ctx = { acc, name, meta, workerUrl, subdomain, cleanups };
+  const ctx = { acc, name, meta, workerUrl, subdomain, cleanups, query };
 
   const t = tabs(
     [
@@ -111,7 +217,7 @@ export async function renderWorkerDetail(root, [name]) {
       { id: "versions", label: "Versionen", icon: "clock", render: () => versionsTab(ctx), noCache: true },
       { id: "logs", label: "Live-Logs", icon: "logs", render: () => logsTab(ctx) },
     ],
-    { initial: "code" },
+    { initial: query.get("tab") || "code" },
   );
   ctx.tabs = t;
 
@@ -231,11 +337,13 @@ async function codeTab(ctx, holder) {
   function drawFiles() {
     fileList.innerHTML = "";
     const dirtyNames = new Set(dirtyFiles().map((f) => f.name));
-    for (const f of files) {
+    const ordered = [...files].sort((a, b) => Number(/\.map$/.test(a.name)) - Number(/\.map$/.test(b.name)));
+    for (const f of ordered) {
       const isMain = f.name === main;
+      const cls = [f.name === active ? "active" : "", /\.map$/.test(f.name) ? "file-map" : ""].join(" ").trim();
       const item = h(
         "div.file-item",
-        { class: f.name === active ? "active" : undefined, title: f.name, onClick: () => openFile(f.name) },
+        { class: cls || undefined, title: /\.map$/.test(f.name) ? `${f.name} (Source-Map – nur für Fehlermeldungen, muss nicht bearbeitet werden)` : f.name, onClick: () => openFile(f.name) },
         icon(f.binary ? "shield" : "file", 14),
         h("span.file-name", f.name),
         isMain ? h("span.file-tag", "Haupt") : null,
@@ -243,7 +351,7 @@ async function codeTab(ctx, holder) {
         h(
           "span.file-actions",
           format === "modules" && !isMain && !f.binary && /\.(m?js|py|cjs)$/.test(f.name)
-            ? h("button.mini", { type: "button", title: "Als Hauptmodul festlegen", onClick: (e) => { e.stopPropagation(); main = f.name; structureDirty = true; onEdit(); } }, "★")
+            ? h("button.mini", { type: "button", title: "Als Hauptmodul festlegen", onClick: (e) => { e.stopPropagation(); main = f.name; if (!/javascript|python/.test(f.type)) f.type = inferModuleType(f.name, { isMain: true }); structureDirty = true; onEdit(); } }, "★")
             : null,
           format === "modules" ? h("button.mini", { type: "button", title: "Umbenennen", onClick: (e) => { e.stopPropagation(); renameFile(f); } }, icon("edit", 12)) : null,
           !isMain ? h("button.mini", { type: "button", title: "Löschen", onClick: (e) => { e.stopPropagation(); deleteFile(f); } }, icon("trash", 12)) : null,
@@ -256,12 +364,37 @@ async function codeTab(ctx, holder) {
     if (f) {
       fileHead.append(
         h("span.mono", f.name),
-        h("span.muted.small", f.binary ? `Binärdatei · ${fmtBytes(f.size)} · wird unverändert mit hochgeladen` : f.type),
+        f.binary
+          ? h("span.muted.small", `${moduleTypeLabel(f.type)} · ${fmtBytes(f.size)} · wird unverändert mit hochgeladen`)
+          : format === "modules"
+            ? typeSelect(f)
+            : h("span.muted.small", "Service-Worker"),
       );
       if (f.binary) {
         editorHost.hidden = true;
       }
     }
+  }
+
+  function typeSelect(f) {
+    const known = MODULE_TYPES.filter(([t]) => !["application/octet-stream", "application/wasm"].includes(t));
+    const opts = known.some(([t]) => t === f.type) ? known : [...known, [f.type, moduleTypeLabel(f.type)]];
+    return h(
+      "label.small.muted.type-select",
+      { title: "Wie Cloudflare diese Datei behandelt. ES-Modul/CommonJS = Programmcode, Text = wird als Zeichenkette importiert (z. B. HTML)." },
+      "Typ ",
+      h(
+        "select.mini-select",
+        {
+          onChange: (e) => {
+            f.type = e.target.value;
+            structureDirty = true;
+            onEdit();
+          },
+        },
+        ...opts.map(([t, label]) => h("option", { value: t, selected: t === f.type }, label)),
+      ),
+    );
   }
 
   async function addFile() {
@@ -302,7 +435,8 @@ async function codeTab(ctx, holder) {
     f.name = v.name;
     if (!f.binary) {
       f.text = text;
-      f.type = typeForName(v.name, format);
+      const ext = (n) => (n.split(".").pop() || "").toLowerCase();
+      if (ext(oldName) !== ext(v.name)) f.type = typeForName(v.name, format);
     }
     saved.set(v.name, saved.get(oldName));
     saved.delete(oldName);
@@ -404,6 +538,12 @@ async function codeTab(ctx, holder) {
 
   // Globales Strg+S, auch wenn der Fokus nicht im Editor ist
   const onKey = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f" && holder.isConnected && !holder.hidden) {
+      e.preventDefault();
+      if (editor.selectedText && editor.selectedText()) searchInput.value = editor.selectedText();
+      showPane("search");
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && holder.isConnected && !holder.hidden) {
       e.preventDefault();
       deploy(true);
@@ -472,14 +612,144 @@ async function codeTab(ctx, holder) {
     btn("Deployen", { kind: "primary", icon: "rocket", title: "Speichern & deployen (Strg+S)", onClick: () => deploy(true) }),
   );
 
+  // --- Suche im Code ---
+  const searchInput = h("input.input.input-sm", { type: "search", placeholder: "Suchen … z. B. admin", "aria-label": "Im Code suchen", spellcheck: "false" });
+  const synonyms = h("input", { type: "checkbox", checked: true });
+  const searchResults = h("div.search-results");
+  const searchPane = h(
+    "div.search-pane",
+    { hidden: true },
+    h("div.search-box", h("div.search", icon("search", 13), searchInput)),
+    h("label.check.small.syn-toggle", synonyms, h("span", "Ähnliche Begriffe mitsuchen (z. B. admin → moderator)")),
+    h(
+      "div.chips",
+      PRESETS.map((p) => h("button.chip", { type: "button", title: p.terms.join(", "), onClick: () => { searchInput.value = p.terms[0]; runSearch(); } }, p.label)),
+    ),
+    searchResults,
+  );
+
+  function goTo(fname, line, col = 1, len = 0) {
+    if (active !== fname) openFile(fname);
+    editor.reveal(line, col, len);
+  }
+
+  function sectionItem(fname, s, terms, showFile) {
+    return h(
+      "button.sr-item",
+      { type: "button", class: s.lib ? "sr-lib" : undefined, onClick: () => goTo(fname, s.line) },
+      h("span.sr-kind", s.kind),
+      h("span.sr-text", terms ? snippet(s.label, terms, { width: 60 }) : s.label),
+      h("span.sr-line", showFile ? `${fname}:${s.line}` : String(s.line)),
+    );
+  }
+
+  function hitItem(fname, hit, terms) {
+    return h(
+      "button.sr-item",
+      { type: "button", title: hit.module ? `${hit.module} · Zeile ${hit.line}` : `Zeile ${hit.line}`, onClick: () => goTo(fname, hit.line, hit.col, hit.len) },
+      h("span.sr-line", String(hit.line)),
+      h("span.sr-text.mono", snippet(hit.text, terms, { width: 110 })),
+      hit.module ? h("span.sr-mod", hit.module.split("/").pop()) : null,
+    );
+  }
+
+  /** Bibliotheks-Code (node_modules) eingeklappt anhängen. */
+  function libDetails(label, items) {
+    if (!items.length) return null;
+    const d = h("details.sr-libs", h("summary", label));
+    d.addEventListener("toggle", () => {
+      if (d.open && d.children.length === 1) d.append(...items.map((f) => f()));
+    }, { once: false });
+    return d;
+  }
+
+  function runSearch() {
+    const q = searchInput.value.trim();
+    searchResults.innerHTML = "";
+    const searchable = files.filter((f) => isSearchable(f.name, f));
+    const multi = searchable.length > 1;
+    if (!q) {
+      searchResults.append(h("div.sr-title", "Bereiche im Code"), h("div.sr-hint", "Klick springt zur Stelle. Oben suchen, um Stellen zu finden."));
+      let count = 0;
+      const libItems = [];
+      for (const f of searchable) {
+        const secs = findSections(current(f));
+        const own = secs.filter((x) => !x.lib);
+        for (const sec of secs) if (sec.lib && sec.kind === "Modul") libItems.push(() => sectionItem(f.name, sec, null, multi));
+        if (!own.length) continue;
+        if (multi) searchResults.append(h("div.sr-file", icon("file", 12), f.name));
+        for (const sec of own.slice(0, 400)) searchResults.append(sectionItem(f.name, sec, null, false));
+        count += own.length;
+      }
+      if (!count) searchResults.append(h("div.sr-hint", "Keine Bereiche erkannt."));
+      const d = libDetails(`Fremd-Bibliotheken (${libItems.length} Module, node_modules)`, libItems);
+      if (d) searchResults.append(d);
+      return;
+    }
+    const terms = expandTerms(q, synonyms.checked);
+    let total = 0;
+    let libTotal = 0;
+    const summary = h("div.sr-hint");
+    searchResults.append(summary);
+    // passende Bereiche zuerst (ohne Bibliotheken)
+    const secHits = [];
+    for (const f of searchable) for (const sec of findSections(current(f))) if (!sec.lib && terms.some((t) => sec.label.toLowerCase().includes(t))) secHits.push([f.name, sec]);
+    if (secHits.length) {
+      searchResults.append(h("div.sr-title", `Bereiche (${secHits.length})`));
+      for (const [fname, sec] of secHits.slice(0, 100)) searchResults.append(sectionItem(fname, sec, terms, multi));
+    }
+    const libItems = [];
+    for (const f of searchable) {
+      const text = current(f);
+      const { own, lib } = splitLibraryHits(text, findInText(text, terms, { maxResults: 1000 }));
+      libTotal += lib.length;
+      for (const hit of lib.slice(0, 200)) libItems.push(() => hitItem(f.name, hit, terms));
+      if (!own.length) continue;
+      total += own.length;
+      searchResults.append(h("div.sr-title", icon("file", 12), ` ${f.name} (${own.length})`));
+      for (const hit of own.slice(0, 300)) searchResults.append(hitItem(f.name, hit, terms));
+      if (own.length > 300) searchResults.append(h("div.sr-hint", `… und ${own.length - 300} weitere – Suche genauer machen.`));
+    }
+    const d = libDetails(`${libTotal} Treffer in Fremd-Bibliotheken (node_modules) – meist uninteressant`, libItems);
+    if (d) searchResults.append(d);
+    summary.textContent = total ? `${total} Treffer · gesucht: ${terms.join(", ")}` : `Keine Treffer in deinem Code für: ${terms.join(", ")}`;
+  }
+  searchInput.addEventListener("input", debounce(runSearch, 200));
+  synonyms.addEventListener("change", runSearch);
+  searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") searchResults.querySelector(".sr-item")?.click();
+  });
+
+  const paneSwitch = h(
+    "div.pane-switch",
+    h("button.seg.active", { type: "button", onClick: () => showPane("files") }, "Dateien"),
+    h("button.seg", { type: "button", onClick: () => showPane("search") }, icon("search", 12), " Suche"),
+  );
+  const addFileBtn = format === "modules" ? h("button.mini", { type: "button", title: "Neue Datei", onClick: addFile }, icon("plus", 13)) : null;
+  function showPane(which) {
+    const searching = which === "search";
+    paneSwitch.children[0].classList.toggle("active", !searching);
+    paneSwitch.children[1].classList.toggle("active", searching);
+    fileList.hidden = searching;
+    searchPane.hidden = !searching;
+    if (addFileBtn) addFileBtn.hidden = searching;
+    ideBody.classList.toggle("searching", searching);
+    if (searching) {
+      runSearch();
+      searchInput.focus();
+      searchInput.select();
+    }
+  }
+
   const ideBody = h(
       "div.ide-body",
       { class: preview.hidden ? undefined : "has-preview" },
       h(
         "div.file-pane",
-        h("div.file-pane-head", h("span", "Dateien"), format === "modules" ? h("button.mini", { type: "button", title: "Neue Datei", onClick: addFile }, icon("plus", 13)) : null),
+        h("div.file-pane-head", paneSwitch, addFileBtn),
         fileList,
-        h("div.file-pane-foot.small.muted", format === "modules" ? "ES-Module" : "Service-Worker-Format"),
+        searchPane,
+        h("div.file-pane-foot.small.muted", format === "modules" ? "ES-Module · Suche: Strg+Umschalt+F" : "Service-Worker-Format"),
       ),
       h("div.editor-pane", fileHead, editorHost, problems),
       preview,
@@ -489,7 +759,61 @@ async function codeTab(ctx, holder) {
   setStatus("saved");
   openFile(active);
   if (!preview.hidden) reloadPreview();
+
+  // Aus der globalen Suche: direkt zur Fundstelle springen
+  const q = ctx.query;
+  if (q && (q.get("suche") || q.get("datei"))) {
+    if (q.get("suche")) {
+      searchInput.value = q.get("suche");
+      showPane("search");
+    }
+    const target = q.get("datei");
+    if (target && files.some((f) => f.name === target)) {
+      setTimeout(() => goTo(target, Number(q.get("zeile")) || 1, Number(q.get("spalte")) || 1, Number(q.get("laenge")) || 0), 50);
+    }
+  }
   return ide;
+}
+
+// ---------------------------------------------------------------------------
+// Einstellungen/Variablen speichern (auch von der globalen Suche genutzt)
+// ---------------------------------------------------------------------------
+export async function patchWorkerSettings(acc, name, patch) {
+  const form = new FormData();
+  form.append("settings", new Blob([JSON.stringify(patch)], { type: "application/json" }));
+  return cf(`accounts/${acc}/workers/scripts/${enc(name)}/settings`, { method: "PATCH", form });
+}
+
+/** Speichert Bindungen: bestehende (others) werden geerbt, newBindings neu gesetzt. */
+export async function patchBindings(acc, name, others, newBindings) {
+  try {
+    await patchWorkerSettings(acc, name, { bindings: [...others.map((b) => ({ type: "inherit", name: b.name })), ...newBindings] });
+  } catch (err) {
+    // Rückfall: bestehende Bindungen unverändert mitsenden, nur Secrets erben
+    const keep = others.map((b) => (b.type === "secret_text" || b.type === "secret_key" ? { type: "inherit", name: b.name } : b));
+    try {
+      await patchWorkerSettings(acc, name, { bindings: [...keep, ...newBindings] });
+    } catch {
+      throw err;
+    }
+  }
+}
+
+/** Ändert eine einzelne Text-Variable eines Workers (geht sofort live). */
+export async function setWorkerVariable(acc, name, varName, value) {
+  const settings = await cf(`accounts/${acc}/workers/scripts/${enc(name)}/settings`);
+  const bindings = settings?.bindings || [];
+  const vars = bindings.filter((b) => b.type === "plain_text" || b.type === "json");
+  const others = bindings.filter((b) => b.type !== "plain_text" && b.type !== "json");
+  let found = false;
+  const next = vars.map((b) => {
+    if (b.name !== varName) return b.type === "json" ? { type: "json", name: b.name, json: b.json } : { type: "plain_text", name: b.name, text: b.text ?? "" };
+    found = true;
+    if (b.type === "json") return { type: "json", name: b.name, json: JSON.parse(value) };
+    return { type: "plain_text", name: b.name, text: value };
+  });
+  if (!found) next.push({ type: "plain_text", name: varName, text: value });
+  await patchBindings(acc, name, others, next);
 }
 
 // ---------------------------------------------------------------------------
@@ -519,11 +843,7 @@ async function settingsTab(ctx) {
   const base = `accounts/${acc}/workers/scripts/${enc(name)}`;
   const wrap = h("div.stack");
 
-  async function patchSettings(patch) {
-    const form = new FormData();
-    form.append("settings", new Blob([JSON.stringify(patch)], { type: "application/json" }));
-    return cf(`${base}/settings`, { method: "PATCH", form });
-  }
+  const patchSettings = (patch) => patchWorkerSettings(acc, name, patch);
 
   async function draw() {
     wrap.innerHTML = "";
@@ -571,17 +891,7 @@ async function settingsTab(ctx) {
         return { type: "plain_text", name: r.name, text: r.value };
       });
       for (const o of others) if (names.has(o.name)) throw new Error(`Name ${o.name} ist schon als Bindung/Secret vergeben.`);
-      try {
-        await patchSettings({ bindings: [...others.map((b) => ({ type: "inherit", name: b.name })), ...varBindings] });
-      } catch (err) {
-        // Rückfall: bestehende Bindungen unverändert mitsenden, nur Secrets erben
-        const keep = others.map((b) => (b.type === "secret_text" || b.type === "secret_key" ? { type: "inherit", name: b.name } : b));
-        try {
-          await patchSettings({ bindings: [...keep, ...varBindings] });
-        } catch {
-          throw err;
-        }
-      }
+      await patchBindings(acc, name, others, varBindings);
       toast("Variablen gespeichert & live", "success");
       draw();
     }
@@ -783,7 +1093,7 @@ async function addBinding(ctx, others, vars, patchSettings) {
       else binding = { type: "ai", name: n };
       if (["kv_namespace", "d1", "r2_bucket", "service"].includes(v.type) && !v[v.type]) throw new Error("Bitte ein Ziel auswählen (keins vorhanden?)");
       const varBindings = vars.map((x) => (x.type === "json" ? { type: "json", name: x.name, json: JSON.parse(x.value || "null") } : { type: "plain_text", name: x.name, text: x.value }));
-      await patchSettings({ bindings: [...others.map((b) => ({ type: "inherit", name: b.name })), ...varBindings, binding] });
+      await patchBindings(acc, name, others, [...varBindings, binding]);
       return true;
     },
   });

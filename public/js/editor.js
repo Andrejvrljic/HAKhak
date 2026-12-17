@@ -110,6 +110,8 @@ export async function createEditor(container, opts = {}) {
     });
     const models = new Map();
     const states = new Map();
+    let flash = [];
+    let flashTimer;
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => listeners.save && listeners.save());
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => listeners.run && listeners.run());
     editor.onDidChangeModelContent(() => listeners.change && listeners.change(activeId));
@@ -120,7 +122,7 @@ export async function createEditor(container, opts = {}) {
         if (activeId && models.has(activeId)) states.set(activeId, editor.saveViewState());
         let model = models.get(id);
         if (!model) {
-          const uri = monaco.Uri.parse(`file:///${Math.random().toString(36).slice(2, 7)}/${String(id).replace(/[^\w./-]/g, "_")}`);
+          const uri = monaco.Uri.parse(`file:///${Math.random().toString(36).slice(2, 7)}/${String(id).replace(/(^|\/)\.{1,2}\//g, "$1").replace(/[^\w./-]/g, "_")}`);
           model = monaco.editor.createModel(value ?? "", language || "plaintext", uri);
           models.set(id, model);
         }
@@ -151,6 +153,25 @@ export async function createEditor(container, opts = {}) {
         if (activeId === id) activeId = null;
       },
       setReadOnly: (ro) => editor.updateOptions({ readOnly: ro }),
+      selectedText() {
+        const model = editor.getModel();
+        const sel = editor.getSelection();
+        return model && sel ? model.getValueInRange(sel).split("\n")[0] : "";
+      },
+      /** Springt zu Zeile/Spalte, markiert den Treffer und lässt die Zeile kurz aufleuchten. */
+      reveal(line, col = 1, len = 0) {
+        const model = editor.getModel();
+        if (!model) return;
+        const ln = Math.max(1, Math.min(line, model.getLineCount()));
+        editor.revealLineInCenter(ln);
+        editor.setSelection(new monaco.Range(ln, col, ln, col + len));
+        flash = editor.deltaDecorations(flash, [
+          { range: new monaco.Range(ln, 1, ln, 1), options: { isWholeLine: true, className: "line-flash", overviewRuler: { color: "#ff8a3d", position: 4 } } },
+        ]);
+        clearTimeout(flashTimer);
+        flashTimer = setTimeout(() => (flash = editor.deltaDecorations(flash, [])), 2500);
+        editor.focus();
+      },
       focus: () => editor.focus(),
       layout: () => editor.layout(),
       dispose() {
@@ -213,6 +234,17 @@ export async function createEditor(container, opts = {}) {
       if (activeId === id) activeId = null;
     },
     setReadOnly: (ro) => (area.readOnly = ro),
+    selectedText: () => area.value.slice(area.selectionStart, area.selectionEnd).split("\n")[0],
+    reveal(line, col = 1, len = 0) {
+      const lines = area.value.split("\n");
+      let offset = 0;
+      for (let i = 0; i < Math.min(line - 1, lines.length); i++) offset += lines[i].length + 1;
+      offset += col - 1;
+      area.focus();
+      area.setSelectionRange(offset, offset + len);
+      const lineHeight = parseFloat(getComputedStyle(area).lineHeight) || 20;
+      area.scrollTop = Math.max(0, (line - 5) * lineHeight);
+    },
     focus: () => area.focus(),
     layout() {},
     dispose: () => area.remove(),

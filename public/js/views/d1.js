@@ -1,6 +1,6 @@
 // D1-Datenbanken: Liste, Tabellen-Browser mit Bearbeiten, SQL-Konsole.
 import { cf, cfAll, enc, describeError } from "../api.js";
-import { h, btn, icon, pageHeader, table, fmtBytes, fmtDate, formModal, confirmDialog, toast, emptyState, spinner, tabs, badge } from "../ui.js";
+import { h, btn, icon, pageHeader, table, fmtBytes, fmtDate, formModal, confirmDialog, toast, emptyState, spinner, tabs, badge, modal } from "../ui.js";
 import { createEditor } from "../editor.js";
 import { app } from "../main.js";
 
@@ -75,7 +75,7 @@ export async function renderD1(root) {
   );
 }
 
-export async function renderD1Detail(root, [id]) {
+export async function renderD1Detail(root, [id], params = new URLSearchParams()) {
   const acc = app.requireAccount();
   const db = await cf(`accounts/${acc}/d1/database/${enc(id)}`);
   app.setTitle(db.name);
@@ -87,6 +87,7 @@ export async function renderD1Detail(root, [id]) {
   }
 
   let tables = [];
+  const highlightTerms = params.get("suche") ? [params.get("suche").toLowerCase()] : [];
   let selected = null;
   const tableList = h("div.table-list");
   const dataHost = h("div.data-host");
@@ -112,21 +113,21 @@ export async function renderD1Detail(root, [id]) {
     }
   }
 
-  async function openTable(name) {
+  async function openTable(name, initialWhere = "") {
     selected = name;
     drawTableList();
     dataHost.innerHTML = "";
     dataHost.append(spinner());
     try {
       dataHost.innerHTML = "";
-      dataHost.append(await tableBrowser(name));
+      dataHost.append(await tableBrowser(name, initialWhere));
     } catch (err) {
       dataHost.innerHTML = "";
       dataHost.append(h("div.error-box", describeError(err)));
     }
   }
 
-  async function tableBrowser(name) {
+  async function tableBrowser(name, initialWhere = "") {
     const isView = tables.find((t) => t.name === name)?.type === "view";
     const [info] = await query(`PRAGMA table_info(${q(name)})`);
     const columns = info?.results || [];
@@ -136,10 +137,10 @@ export async function renderD1Detail(root, [id]) {
     const pageSize = 50;
     let orderBy = null;
     let orderDir = "ASC";
-    let where = "";
+    let where = initialWhere;
     let total = 0;
 
-    const whereInput = h("input.input.input-sm.mono", { placeholder: "WHERE-Bedingung, z. B. id > 10", spellcheck: "false" });
+    const whereInput = h("input.input.input-sm.mono", { placeholder: "WHERE-Bedingung, z. B. id > 10", spellcheck: "false", value: initialWhere });
     whereInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         where = whereInput.value.trim();
@@ -233,7 +234,13 @@ export async function renderD1Detail(root, [id]) {
             const v = row[c];
             const td = h("td.cell", v === null ? h("span.null", "NULL") : typeof v === "object" ? JSON.stringify(v) : String(v));
             td.title = v === null ? "NULL" : String(v);
-            if (canEdit()) td.addEventListener("dblclick", () => inlineEdit(td, row, c));
+            if (canEdit()) {
+              td.addEventListener("dblclick", () => {
+                if (isLongOrJson(v)) bigEdit(row, c);
+                else inlineEdit(td, row, c);
+              });
+              if (isLongOrJson(v)) td.classList.add("cell-json");
+            }
             return td;
           }),
         );
@@ -249,6 +256,12 @@ export async function renderD1Detail(root, [id]) {
         h("span.small", `Seite ${page + 1} / ${pages}`),
         btn("›", { small: true, disabled: page + 1 >= pages, onClick: () => { page++; load(); } }),
       );
+    }
+
+    async function bigEdit(row, col) {
+      const { cols, vals } = keyOf(row);
+      const saved = await editCellModal({ query, table: name, column: col, keyCols: cols, keyVals: vals, value: row[col], terms: highlightTerms });
+      if (saved) load();
     }
 
     function inlineEdit(td, row, col) {
@@ -442,7 +455,9 @@ export async function renderD1Detail(root, [id]) {
         render: async () => {
           await loadTables();
           const layout = h("div.db-layout", h("div.db-sidebar", h("div.file-pane-head", h("span", "Tabellen"), h("button.mini", { type: "button", title: "Neu laden", onClick: () => loadTables() }, icon("refresh", 12))), tableList), dataHost);
-          if (tables.length) openTable(tables[0].name);
+          const wanted = params.get("tabelle");
+          if (wanted && tables.some((x) => x.name === wanted)) openTable(wanted, params.get("where") || "");
+          else if (tables.length) openTable(tables[0].name);
           else dataHost.append(emptyState("Keine Tabellen", "Lege in der SQL-Konsole deine erste Tabelle an.", btn("Zur SQL-Konsole", { kind: "primary", icon: "terminal", onClick: () => t.show("sql") })));
           return layout;
         },
@@ -468,3 +483,96 @@ export async function renderD1Detail(root, [id]) {
   );
   return () => cleanups.forEach((fn) => fn());
 }
+
+// ---------------------------------------------------------------------------
+// Editor für lange Werte und JSON (auch von der globalen Suche genutzt)
+// ---------------------------------------------------------------------------
+export function isLongOrJson(v) {
+  if (typeof v !== "string") return false;
+  if (v.length > 80) return true;
+  const t = v.trim();
+  return (t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"));
+}
+
+/** Werte, die sich als JSON-Objekt/-Liste lesen lassen, schön formatiert zurückgeben. */
+function parseJson(v) {
+  if (typeof v !== "string") return null;
+  const t = v.trim();
+  if (!(t.startsWith("{") || t.startsWith("["))) return null;
+  try {
+    return JSON.parse(t);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Öffnet einen Editor für eine einzelne Zelle und speichert per UPDATE.
+ * query(sql, params) führt SQL aus; keyCols/keyVals identifizieren die Zeile.
+ * terms: Suchbegriffe, zu deren erstem Vorkommen gesprungen wird.
+ */
+export async function editCellModal({ query, table, column, keyCols, keyVals, value, terms = [], title }) {
+  const json = parseJson(value);
+  const text = json !== null ? JSON.stringify(json, null, 2) : value === null ? "" : String(value);
+  const host = h("div.modal-editor");
+  const where = keyCols.map((c, i) => `${c}=${keyVals[i]}`).join(", ");
+  let editor;
+  const m = modal({
+    title: title || `${table} · ${column}`,
+    wide: true,
+    body: h(
+      "div.stack",
+      h("div.small.muted", "Zeile: ", h("code", where), json !== null ? h("span", " · JSON wird beim Speichern geprüft") : null),
+      host,
+      h("div.small.muted", "Strg+S speichert. Hinweis: Laufende Spiele übernehmen manche Einstellungen erst nach einem Neustart bzw. einer neuen Runde."),
+    ),
+    actions: [
+      { label: "Abbrechen", value: false },
+      {
+        label: "Speichern",
+        kind: "primary",
+        onClick: async () => {
+          let next = editor.getValue();
+          if (json !== null) {
+            let parsed;
+            try {
+              parsed = JSON.parse(next);
+            } catch (err) {
+              throw new Error(`Kein gültiges JSON: ${err.message}`);
+            }
+            next = JSON.stringify(parsed); // kompakt speichern wie vorher
+          }
+          const cond = keyCols.map((c) => `${c === "rowid" ? "rowid" : q(c)} = ?`).join(" AND ");
+          await query(`UPDATE ${q(table)} SET ${q(column)} = ? WHERE ${cond}`, [next, ...keyVals]);
+          toast("Gespeichert", "success");
+          return true;
+        },
+      },
+    ],
+  });
+  editor = await createEditor(host, {
+    value: text,
+    language: json !== null ? "json" : "plaintext",
+    wordWrap: true,
+    onSave: () => m.panel.querySelector(".modal-foot .btn-primary").click(),
+  });
+  // zum ersten Treffer springen
+  const lower = text.toLowerCase();
+  for (const t of terms) {
+    const idx = lower.indexOf(t);
+    if (idx === -1) continue;
+    const before = text.slice(0, idx).split("\n");
+    editor.reveal(before.length, before[before.length - 1].length + 1, t.length);
+    break;
+  }
+  const result = await m.done;
+  editor.dispose();
+  return result === true;
+}
+
+/** Hilfsfunktion: SQL in einer D1-Datenbank ausführen. */
+export function d1Query(acc, dbId) {
+  return async (sql, params = []) => (await cf(`accounts/${acc}/d1/database/${enc(dbId)}/query`, { method: "POST", json: { sql, params } })) || [];
+}
+
+export const quoteIdent = q;

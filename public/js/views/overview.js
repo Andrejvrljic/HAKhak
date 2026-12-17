@@ -76,6 +76,7 @@ export async function renderOverview(root) {
       h(
         "ul",
         h("li", h("strong", "Code live ändern: "), "Workers → Worker öffnen → Code bearbeiten → ", h("kbd", "Strg"), " + ", h("kbd", "S"), " deployt sofort. Mit „Auto-Deploy“ wird jede Änderung automatisch übernommen."),
+        h("li", h("strong", "Suchen: "), "oben ins Suchfeld z. B. „admin“ eingeben – findet die Stellen in Code, Variablen und Datenbanken, wo du Admins & Co. ändern kannst. ", h("a", { href: "#/suche?q=admin" }, "Admins suchen →")),
         h("li", h("strong", "Datenbanken: "), "D1 → Datenbank öffnen → Tabellen ansehen, Zeilen bearbeiten oder SQL ausführen."),
         h("li", h("strong", "Variablen & Secrets: "), "Worker öffnen → Reiter „Einstellungen“."),
         h("li", h("strong", "Mehrere Tokens: "), "oben rechts zwischen gespeicherten Tokens wechseln."),

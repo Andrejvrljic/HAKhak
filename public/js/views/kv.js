@@ -72,7 +72,7 @@ export async function renderKV(root) {
   );
 }
 
-export async function renderKVDetail(root, [id]) {
+export async function renderKVDetail(root, [id], params = new URLSearchParams()) {
   const acc = app.requireAccount();
   const ns = await cf(`accounts/${acc}/storage/kv/namespaces/${enc(id)}`);
   app.setTitle(ns.title);
@@ -248,5 +248,6 @@ export async function renderKVDetail(root, [id]) {
     ),
   );
   await loadKeys();
+  if (params.get("key")) openKey(params.get("key")).catch((e) => toast(describeError(e), "error"));
   return () => cleanups.forEach((fn) => fn());
 }
