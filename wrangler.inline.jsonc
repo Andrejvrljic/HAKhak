@@ -1,0 +1,11 @@
+// Variante ohne "Static Assets": alle Seitendateien stecken im Worker selbst.
+// Bauen & deployen:  npm run deploy:inline
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "edge-studio",
+  "main": "dist/worker-inline.js",
+  "compatibility_date": "2025-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true }
+}

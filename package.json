@@ -7,7 +7,9 @@
   "scripts": {
     "start": "node server.mjs",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "build:inline": "node scripts/build-inline.mjs",
+    "deploy:inline": "node scripts/build-inline.mjs && wrangler deploy -c wrangler.inline.jsonc"
   },
   "engines": {
     "node": ">=18"

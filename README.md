@@ -42,6 +42,27 @@ npm run deploy
 Beim Öffnen fragt der Browser nach Benutzername (beliebig) und Passwort.
 Optional kannst du mit `npx wrangler secret put DASHBOARD_USER` auch einen festen Benutzernamen verlangen.
 
+### Automatisch über GitHub deployen
+
+Die Datei `.github/workflows/deploy.yml` deployt bei jedem Push auf `main` automatisch zu Cloudflare
+(oder manuell: GitHub → **Actions** → „Deploy zu Cloudflare“ → **Run workflow**).
+Lege dafür im Repo unter **Settings → Secrets and variables → Actions** diese Secrets an:
+
+| Secret | Inhalt |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | API-Token mit „Workers Scripts: Bearbeiten“ |
+| `CLOUDFLARE_ACCOUNT_ID` | deine Konto-ID (Cloudflare-Dashboard → rechte Seitenleiste) |
+| `DASHBOARD_PASSWORD` | Passwort für die Seite (empfohlen) |
+
+### Variante ohne „Static Assets“
+
+Falls der Datei-Upload von Wrangler blockiert wird (z. B. hinter einem Proxy), packt diese Variante
+alle Seitendateien direkt in den Worker:
+
+```bash
+npm run deploy:inline
+```
+
 ## Variante B: Lokal auf deinem Rechner
 
 Ohne Installation (nur Node.js 18+ nötig):
