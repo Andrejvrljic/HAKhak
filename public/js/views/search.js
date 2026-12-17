@@ -351,7 +351,7 @@ export async function renderSearch(root, _params, query) {
             onClick: async () => {
               const v = await formModal({
                 title: `${b.name} · ${worker}`,
-                intro: /admin/i.test(b.name) ? "Mehrere Namen mit Komma trennen, z. B.: Dinnerboneagg, NeuerAdmin" : "Die Änderung ist sofort live (neue Version des Workers).",
+                intro: /admin/i.test(b.name) ? "Mehrere Namen mit Komma trennen, z. B.: Spieler1, NeuerAdmin" : "Die Änderung ist sofort live (neue Version des Workers).",
                 fields: [{ name: "value", label: "Wert", type: "textarea", rows: 3, value, mono: true }],
                 submitLabel: "Speichern & live schalten",
                 onSubmit: (v) => setWorkerVariable(acc, worker, b.name, v.value),
