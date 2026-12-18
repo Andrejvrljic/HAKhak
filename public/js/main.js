@@ -339,14 +339,22 @@ async function boot({ forceLogin = false } = {}) {
   app.cleanup = null;
   app.leaveGuard = null;
   viewEl = null;
-  const profile = forceLogin ? null : store.getActiveProfile();
-  if (!profile) {
+  const meta = forceLogin ? null : store.getActiveProfile();
+  if (!meta) {
     renderLogin(root, { onConnected: () => boot() });
     return;
   }
   root.innerHTML = "";
-  root.append(h("div.boot", spinner(`Verbinde mit „${profile.name}“ …`)));
+  root.append(h("div.boot", spinner(`Verbinde mit „${meta.name}“ …`)));
   try {
+    const profile = await store.unlockActive(meta);
+    if (profile.locked) {
+      renderLogin(root, {
+        onConnected: () => boot(),
+        error: `„${meta.name}“ ist auf diesem Gerät gespeichert, lässt sich aber nicht mehr entschlüsseln (z. B. nach dem Löschen der Browserdaten). Bitte das Token neu eingeben.`,
+      });
+      return;
+    }
     const { accounts } = await verifyProfile(profile);
     app.profile = profile;
     app.accounts = accounts;
@@ -358,7 +366,7 @@ async function boot({ forceLogin = false } = {}) {
   } catch (err) {
     renderLogin(root, {
       onConnected: () => boot(),
-      error: `Anmeldung mit „${profile.name}“ fehlgeschlagen: ${describeError(err)}`,
+      error: `Anmeldung mit „${meta.name}“ fehlgeschlagen: ${describeError(err)}`,
     });
   }
 }

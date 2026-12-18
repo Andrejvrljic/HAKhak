@@ -123,8 +123,8 @@ function tokenForm({ onSaved, compact = false }) {
         try {
           const { accounts } = await verifyProfile(profile);
           profile.accountNames = accounts.map((a) => a.name);
-          store.saveProfile(profile);
-          store.setActiveProfile(profile.id);
+          await store.saveProfile(profile);
+          store.useProfile(profile);
           store.setActiveAccountId(null);
           toast(`Verbunden: ${accounts.length} Konto/Konten gefunden`, "success");
           onSaved(profile);
@@ -163,7 +163,7 @@ export function renderLogin(root, { onConnected, error } = {}) {
         profiles.map((p) =>
           h(
             "div.saved-profile",
-            h("div", h("strong", p.name), h("div.muted.small", p.type === "global" ? `Global Key · ${p.email}` : maskSecret(p.token))),
+            h("div", h("strong", p.name), h("div.muted.small", p.type === "global" ? `Global Key · ${p.email}` : p.hint || maskSecret(p.token))),
             h(
               "div.row-actions",
               btn("Verbinden", { small: true, kind: "primary", onClick: () => { store.setActiveProfile(p.id); onConnected(); } }),
@@ -192,7 +192,7 @@ export function renderLogin(root, { onConnected, error } = {}) {
         h(
           "p.muted.small.security-note",
           icon("shield", 13),
-          " Das Token bleibt in deinem Browser und wird nur über diesen Server an api.cloudflare.com geschickt – es wird nirgends gespeichert.",
+          " Das Token bleibt verschlüsselt in deinem Browser auf diesem Gerät und wird nur über diesen Server an api.cloudflare.com geschickt. Andere Geräte können es nicht sehen – auch nicht, wenn jemand den Browser-Speicher kopiert.",
         ),
       ),
     ),
@@ -213,7 +213,7 @@ export async function renderTokens(root) {
           h(
             "div.token-main",
             h("div.token-title", h("strong", p.name), active ? badge("aktiv", "green") : null, p.remember ? badge("gemerkt") : badge("nur Sitzung", "yellow")),
-            h("div.mono.small.muted", p.type === "global" ? `Global API Key · ${p.email}` : maskSecret(p.token)),
+            h("div.mono.small.muted", p.type === "global" ? `Global API Key · ${p.email}` : p.hint || maskSecret(p.token)),
             p.accountNames?.length ? h("div.small", "Konten: ", p.accountNames.join(", ")) : null,
             status,
           ),
@@ -242,7 +242,7 @@ export async function renderTokens(root) {
               onClick: async () => {
                 const v = await formModal({ title: "Token umbenennen", fields: [{ name: "name", label: "Name", value: p.name, required: true }] });
                 if (v) {
-                  store.saveProfile({ ...p, name: v.name.trim() });
+                  await store.saveProfile({ ...p, name: v.name.trim() });
                   if (active) app.profile.name = v.name.trim();
                   draw();
                 }

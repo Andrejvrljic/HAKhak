@@ -155,6 +155,7 @@ export function tokenHint(token = "") {
 }
 
 export async function verifyProfile(profile) {
+  profile = await store.ensureSecret(profile); // Geheimnis bei Bedarf entschlüsseln
   let accounts = [];
   let accountsError = null;
   try {
